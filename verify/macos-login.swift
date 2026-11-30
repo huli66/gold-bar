@@ -91,21 +91,23 @@ func openMenu(_ step: String) throws -> [String: AXUIElement] {
 func select(_ items: [String: AXUIElement], _ label: String) throws {
     guard let item = items[label] else { throw Failure("Missing " + label) }
     try press(item, label)
-    _ = try wait(label + " menu dismissal") { menuItems()[toggle] == nil ? true : nil }
+    // The AX tree may retain menu children after the visible popup closes.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 }
 
 func checkedMenu(_ expected: Bool, _ step: String, allowPending: Bool = false) throws -> [String: AXUIElement] {
-    let items = try openMenu(step)
-    let item = items[toggle]!
-    let mark = attribute(item, kAXMenuItemMarkCharAttribute) as? String ?? ""
-    let pending = items.keys.contains { $0.contains("待批准") }
-    let enabled = !mark.isEmpty && !pending
-    let validState = (allowPending || !pending) && enabled == expected
-    if !validState || items.keys.contains(where: { $0.contains("设置失败") }) {
-        throw Failure("\(step): mark=\(mark), items=\(items.keys.sorted())")
+    _ = try openMenu(step)
+    return try wait(step + " login state") {
+        let items = menuItems()
+        guard let item = items[toggle] else { return nil }
+        let mark = attribute(item, kAXMenuItemMarkCharAttribute) as? String ?? ""
+        let pending = items.keys.contains { $0.contains("待批准") }
+        let enabled = !mark.isEmpty && !pending
+        guard (allowPending || !pending), enabled == expected,
+              !items.keys.contains(where: { $0.contains("设置失败") }) else { return nil }
+        print("Verified \(step), mark=\(mark), pending=\(pending)")
+        return items
     }
-    print("Verified \(step), mark=\(mark), pending=\(pending)")
-    return items
 }
 
 func runTool(_ path: String, _ arguments: [String]) throws {
