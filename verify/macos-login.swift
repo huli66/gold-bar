@@ -20,7 +20,7 @@ func wait<T>(_ label: String, _ probe: () -> T?) throws -> T {
     let end = Date().addingTimeInterval(12)
     repeat {
         if let value = probe() { return value }
-        Thread.sleep(forTimeInterval: 0.15)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
     } while Date() < end
     throw Failure("Timed out waiting for " + label)
 }
@@ -53,8 +53,28 @@ func menuItems() -> [String: AXUIElement] {
 }
 
 func press(_ item: AXUIElement, _ label: String) throws {
-    let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
-    if result != .success { throw Failure("AXPress \(label): \(result.rawValue)") }
+    // AXPress on a status item can block until its tracking menu closes.
+    // Use the element's screen coordinates on this dedicated test desktop.
+    guard let position = attribute(item, kAXPositionAttribute),
+          let dimensions = attribute(item, kAXSizeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(),
+          CFGetTypeID(dimensions) == AXValueGetTypeID() else {
+        throw Failure("Missing screen bounds for " + label)
+    }
+    var origin = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(dimensions as! AXValue, .cgSize, &size), size.width > 0 else {
+        throw Failure("Invalid screen bounds for " + label)
+    }
+    let center = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: center, mouseButton: .left) else {
+            throw Failure("Cannot create mouse event for " + label)
+        }
+        event.post(tap: .cghidEventTap)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
 }
 
 let toggle = "登录时启动"
