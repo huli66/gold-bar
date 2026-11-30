@@ -82,6 +82,7 @@ let toggle = "登录时启动"
 func openMenu(_ step: String) throws -> [String: AXUIElement] {
     let button = try wait(step + " status item", statusItem)
     try press(button, "status item")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
     return try wait(step + " menu") {
         let items = menuItems()
         return items[toggle] == nil ? nil : items
@@ -90,7 +91,12 @@ func openMenu(_ step: String) throws -> [String: AXUIElement] {
 
 func select(_ items: [String: AXUIElement], _ label: String) throws {
     guard let item = items[label] else { throw Failure("Missing " + label) }
-    try press(item, label)
+    // AXPress selects the live NSMenuItem even when its displayed price
+    // neighbours change width during tracking.
+    let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+    if result != .success && result != .cannotComplete {
+        throw Failure("Select " + label + ": " + String(result.rawValue))
+    }
     // The AX tree may retain menu children after the visible popup closes.
     RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 }

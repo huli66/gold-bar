@@ -3,17 +3,6 @@
 
 static NSString *const loginTitle = @"登录时启动";
 
-int goldbarLoginStatus(void) {
-    @autoreleasepool {
-        if (@available(macOS 13.0, *)) {
-            if ([NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) {
-                return SMAppService.mainAppService.status;
-            }
-        }
-        return -1;
-    }
-}
-
 API_AVAILABLE(macos(13.0))
 @interface GoldBarLoginMenu : NSObject {
     NSMenuItem *toggle;
@@ -33,21 +22,26 @@ API_AVAILABLE(macos(13.0))
     settings.hidden = !pending;
 }
 
-- (void)menuOpening:(NSNotification *)notification {
+// The tray creates Quit immediately after the platform-specific menu section.
+// Attach targets while building the menu, before AppKit begins tracking it.
+- (void)menuItemAdded:(NSNotification *)notification {
     NSMenu *menu = notification.object;
-    NSMenuItem *item = [menu itemWithTitle:loginTitle];
-    if (!item) return;
-    if (item != toggle) {
-        toggle = item;
-        toggle.target = self;
-        toggle.action = @selector(toggleLogin:);
-        NSInteger next = [menu indexOfItem:item] + 1;
-        settings = [menu insertItemWithTitle:@"登录项待批准，前往系统设置…" action:@selector(openSettings:) keyEquivalent:@"" atIndex:next];
-        settings.target = self;
-        failure = [menu insertItemWithTitle:@"" action:nil keyEquivalent:@"" atIndex:next + 1];
-        failure.enabled = NO;
-        failure.hidden = YES;
-    }
+    NSInteger index = [notification.userInfo[@"NSMenuItemIndex"] integerValue];
+    if (![[menu itemAtIndex:index].title isEqualToString:@"退出"]) return;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:NSMenuDidAddItemNotification object:nil];
+    toggle = [menu insertItemWithTitle:loginTitle action:@selector(toggleLogin:) keyEquivalent:@"" atIndex:index];
+    toggle.target = self;
+    settings = [menu insertItemWithTitle:@"登录项待批准，前往系统设置…" action:@selector(openSettings:) keyEquivalent:@"" atIndex:index + 1];
+    settings.target = self;
+    failure = [menu insertItemWithTitle:@"" action:nil keyEquivalent:@"" atIndex:index + 2];
+    failure.enabled = NO;
+    failure.hidden = YES;
+    [self refresh];
+    [center addObserver:self selector:@selector(menuOpening:) name:NSMenuDidBeginTrackingNotification object:nil];
+}
+
+- (void)menuOpening:(NSNotification *)notification {
     [self refresh];
 }
 
@@ -74,12 +68,14 @@ API_AVAILABLE(macos(13.0))
 }
 @end
 
-void goldbarObserveLoginMenu(void) {
-    if (@available(macOS 13.0, *)) {
-        // NSMenu posts this on the AppKit thread for each opening, before tracking user input.
-        static GoldBarLoginMenu *observer;
-        observer = [GoldBarLoginMenu new];
-        [NSNotificationCenter.defaultCenter addObserver:observer selector:@selector(menuOpening:)
-                                                  name:NSMenuDidBeginTrackingNotification object:nil];
+void goldbarAddLoginBeforeQuit(void) {
+    @autoreleasepool {
+        if (@available(macOS 13.0, *)) {
+            if (![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) return;
+            static GoldBarLoginMenu *observer;
+            observer = [GoldBarLoginMenu new];
+            [NSNotificationCenter.defaultCenter addObserver:observer selector:@selector(menuItemAdded:)
+                                                      name:NSMenuDidAddItemNotification object:nil];
+        }
     }
 }
