@@ -21,16 +21,28 @@ function process() {
 
 function openMenu() {
     const button = waitFor('GoldBar menu bar item', () => {
-        for (const bar of process().menuBars()) {
-            const items = bar.menuBarItems()
-            if (items.length) return items[0]
-        }
+        const bars = process().menuBars()
+        const extras = bars.find(bar => bar.attributes.byName('AXRole').value() === 'AXExtrasMenuBar')
+        const items = (extras || bars[bars.length - 1]).menuBarItems()
+        return items[0]
     })
     button.click()
-    return waitFor('GoldBar menu', () => {
-        const menu = button.menus[0]
-        if (menu.menuItems.byName('登录时启动').exists()) return menu
-    })
+    try {
+        return waitFor('GoldBar menu', () => {
+            // Depending on the AppKit version a tracking menu is exposed on the
+            // menu bar item or directly on the accessory process.
+            for (const parent of [button, process()]) {
+                for (const menu of parent.menus()) {
+                    if (menu.menuItems.byName('登录时启动').exists()) return menu
+                }
+            }
+        })
+    } catch (error) {
+        const bars = process().menuBars().map(bar => [bar.role(), bar.menuBarItems().map(item =>
+            [item.name(), item.description(), item.menus().map(menu => menu.menuItems.name())])])
+        throw new Error(error.message + ' AX bars: ' + JSON.stringify(bars) +
+            '; windows: ' + process().windows.name() + '; menus: ' + process().menus().map(menu => menu.menuItems.name()))
+    }
 }
 
 function checked(menu) {
