@@ -40,9 +40,8 @@ build_macos() {
 EOF
 	codesign --force --sign - "$app"
 	codesign --verify --strict "$app"
-	ln -s /Applications "$image_dir/Applications"
 	out="GoldBar-$VERSION-macos-$arch.dmg"
-	hdiutil create -quiet -fs HFS+ -format UDZO -volname GoldBar -srcfolder "$image_dir" "$stage/$out"
+	dmgbuild -s assets/installer.py -D app="$app" GoldBar "$stage/$out"
 	hdiutil verify -quiet "$stage/$out"
 	if [ -e GoldBar.app ]; then mv GoldBar.app "$stage/previous.app"; fi
 	mv "$app" GoldBar.app
@@ -51,7 +50,14 @@ EOF
 }
 
 build_windows() {
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o "$stage/GoldBar.exe" .
+	# Isolate the generated COFF resource so parallel builds cannot share a version.
+	mkdir "$stage/windows"
+	cp ./*.go go.mod go.sum "$stage/windows/"
+	go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest none \
+		--product-name GoldBar --file-version "$VERSION" --product-version "$VERSION" \
+		--out "$stage/windows/rsrc"
+	(cd "$stage/windows" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
+		-ldflags="-s -w -H=windowsgui" -o "$stage/GoldBar.exe" .)
 	out="GoldBar-$VERSION-windows-amd64.zip"
 	(cd "$stage" && zip -q -9 "$out" GoldBar.exe)
 	unzip -tq "$stage/$out"

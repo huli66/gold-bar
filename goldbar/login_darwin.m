@@ -1,41 +1,82 @@
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <ServiceManagement/ServiceManagement.h>
-#include <string.h>
 
-// SMAppServiceStatus is exposed by the macOS 13 SDK and later.
+static NSString *const loginTitle = @"登录时启动";
+
 int goldbarLoginStatus(void) {
     @autoreleasepool {
         if (@available(macOS 13.0, *)) {
             if ([NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) {
-                return (int)SMAppService.mainAppService.status;
+                return SMAppService.mainAppService.status;
             }
         }
         return -1;
     }
 }
 
-char *goldbarSetLogin(int enabled) {
-    @autoreleasepool {
-        if (@available(macOS 13.0, *)) {
-            NSError *error = nil;
-            SMAppService *service = SMAppService.mainAppService;
-            BOOL ok = enabled ? [service registerAndReturnError:&error]
-                              : [service unregisterAndReturnError:&error];
-            if (ok || (enabled && (service.status == SMAppServiceStatusEnabled ||
-                                   service.status == SMAppServiceStatusRequiresApproval)) ||
-                (!enabled && service.status == SMAppServiceStatusNotRegistered)) {
-                return NULL;
-            }
-            return strdup((error.localizedDescription ?: @"系统未能更新登录项").UTF8String);
-        }
-        return strdup("需要 macOS 13 或更高版本");
-    }
+API_AVAILABLE(macos(13.0))
+@interface GoldBarLoginMenu : NSObject {
+    NSMenuItem *toggle;
+    NSMenuItem *settings;
+    NSMenuItem *failure;
+}
+@end
+
+@implementation GoldBarLoginMenu
+- (void)refresh {
+    SMAppServiceStatus status = SMAppService.mainAppService.status;
+    BOOL pending = status == SMAppServiceStatusRequiresApproval;
+    toggle.state = pending ? NSControlStateValueMixed :
+        (status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff);
+    toggle.toolTip = pending ? @"点击取消待批准的登录项" : @"登录 Mac 时打开 GoldBar";
+    settings.hidden = !pending;
 }
 
-void goldbarOpenLoginSettings(void) {
+- (void)menuOpening:(NSNotification *)notification {
+    NSMenu *menu = notification.object;
+    NSMenuItem *item = [menu itemWithTitle:loginTitle];
+    if (!item) return;
+    if (item != toggle) {
+        toggle = item;
+        toggle.target = self;
+        toggle.action = @selector(toggleLogin:);
+        NSInteger next = [menu indexOfItem:item] + 1;
+        settings = [menu insertItemWithTitle:@"登录项待批准，前往系统设置…" action:@selector(openSettings:) keyEquivalent:@"" atIndex:next];
+        settings.target = self;
+        failure = [menu insertItemWithTitle:@"" action:nil keyEquivalent:@"" atIndex:next + 1];
+        failure.enabled = NO;
+        failure.hidden = YES;
+    }
+    [self refresh];
+}
+
+- (void)toggleLogin:(id)sender {
+    SMAppService *service = SMAppService.mainAppService;
+    SMAppServiceStatus before = service.status;
+    BOOL removing = before == SMAppServiceStatusEnabled || before == SMAppServiceStatusRequiresApproval;
+    NSError *error = nil;
+    BOOL ok = removing ? [service unregisterAndReturnError:&error] : [service registerAndReturnError:&error];
+    SMAppServiceStatus after = service.status;
+    BOOL reached = removing ? after == SMAppServiceStatusNotRegistered :
+        (after == SMAppServiceStatusEnabled || after == SMAppServiceStatusRequiresApproval);
+    if (!ok && !reached) {
+        failure.title = [@"登录项设置失败：" stringByAppendingString:error.localizedDescription ?: @"系统未能更新登录项"];
+    }
+    failure.hidden = ok || reached;
+    [self refresh];
+}
+
+- (void)openSettings:(id)sender {
+    [SMAppService openSystemSettingsLoginItems];
+}
+@end
+
+void goldbarObserveLoginMenu(void) {
     if (@available(macOS 13.0, *)) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [SMAppService openSystemSettingsLoginItems];
-        });
+        // NSMenu posts this on the AppKit thread for each opening, before tracking user input.
+        static GoldBarLoginMenu *observer;
+        observer = [GoldBarLoginMenu new];
+        [NSNotificationCenter.defaultCenter addObserver:observer selector:@selector(menuOpening:)
+                                                  name:NSMenuDidBeginTrackingNotification object:nil];
     }
 }

@@ -13,46 +13,55 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: goldbar/go.mod
           cache-dependency-path: goldbar/go.sum
+      - name: Select version
+        id: version
+        run: |
+          version=0.3.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install disk image tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmg-tools"
+          "$RUNNER_TEMP/dmg-tools/bin/pip" install dmgbuild==1.6.7
+          echo "$RUNNER_TEMP/dmg-tools/bin" >> "$GITHUB_PATH"
       - name: Check and package
         working-directory: goldbar
         run: |
           set -eu
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            export VERSION="${GITHUB_REF_NAME#v}"
-          fi
           go vet ./...
           go test ./...
           ./build.sh all
-      - name: Check drag-and-drop installation
-        run: |
-          set -eu
-          mount=$(mktemp -d)
-          hdiutil attach goldbar/dist/*.dmg -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
-          test "$(readlink "$mount/Applications")" = /Applications
-          app="$mount/GoldBar.app"
-          codesign --verify --strict "$app"
-          test "$(lipo -archs "$app/Contents/MacOS/goldbar")" = arm64
-          test -s "$app/Contents/Resources/GoldBar.icns"
-          "$app/Contents/MacOS/goldbar" -h
+      - name: Install DMG and exercise the login menu
+        run: ./verify/macos-package.sh "goldbar/dist/GoldBar-$VERSION-macos-arm64.dmg" "$VERSION"
+      - name: Record distribution checksums
+        working-directory: goldbar/dist
+        run: shasum -a 256 *.dmg *.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: packages
           path: |
             goldbar/dist/*.dmg
             goldbar/dist/*.zip
+            goldbar/dist/SHA256SUMS
           if-no-files-found: error
 
   windows:
     needs: build
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
@@ -63,7 +72,8 @@ jobs:
         shell: pwsh
         run: |
           Expand-Archive (Get-Item packages/*.zip) -DestinationPath unpacked
-          ./verify/windows-tray.ps1 -Exe (Resolve-Path unpacked/GoldBar.exe)
+          if (@(Get-ChildItem unpacked -Force).Count -ne 1) { throw 'Unexpected ZIP contents' }
+          ./verify/windows-tray.ps1 -Exe (Resolve-Path unpacked/GoldBar.exe) -Version '${{ needs.build.outputs.version }}'
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -86,6 +96,7 @@ jobs:
           mac="GoldBar-$version-macos-arm64.dmg"
           win="GoldBar-$version-windows-amd64.zip"
           test -s "$mac" && test -s "$win"
+          sha256sum --check SHA256SUMS
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           ## 下载与安装
 
@@ -94,4 +105,7 @@ jobs:
 
           Mac 版菜单提供「登录时启动」开关，默认关闭。
           EOF
+          printf '\n### SHA-256\n\n```text\n' >> "$RUNNER_TEMP/notes.md"
+          cat SHA256SUMS >> "$RUNNER_TEMP/notes.md"
+          printf '```\n' >> "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" "$mac" "$win" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "GoldBar $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
