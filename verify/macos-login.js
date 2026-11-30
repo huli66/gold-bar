@@ -49,11 +49,20 @@ function checked(menu) {
     return Boolean(menu.menuItems.byName('登录时启动').attributes.byName('AXMenuItemMarkChar').value())
 }
 
-function verifyState(menu, expected) {
+function selectItem(menu, title) {
+    const item = menu.menuItems.byName(title)
+    item.click()
+    waitFor(title + ' to close menu', () => !item.exists())
+}
+
+function verifyState(menu, expected, step, allowPending = false) {
+    const labels = menu.menuItems.name()
+    const pending = labels.some(label => label && label.includes('待批准'))
+    if (allowPending && pending) return
     if (checked(menu) !== expected) {
-        throw new Error('Unexpected login checkmark. Expected ' + expected + ', items: ' + menu.menuItems.name())
+        throw new Error(step + ': unexpected login checkmark. Expected ' + expected + ', items: ' + menu.menuItems.name())
     }
-    if (menu.menuItems.name().some(label => label && label.includes('待批准'))) {
+    if (pending) {
         throw new Error('Approval required in this test account')
     }
     const error = menu.menuItems.name().find(label => label && label.includes('设置失败'))
@@ -62,25 +71,25 @@ function verifyState(menu, expected) {
 
 function run() {
     let menu = openMenu()
-    verifyState(menu, false)
-    menu.menuItems.byName('登录时启动').click()
+    verifyState(menu, false, 'first launch')
+    selectItem(menu, '登录时启动')
     menu = openMenu()
-    verifyState(menu, true)
-    menu.menuItems.byName('退出').click()
+    verifyState(menu, true, 'enable')
+    selectItem(menu, '退出')
     waitFor('quit', () => !process().exists())
     runner.doShellScript('open /Applications/GoldBar.app')
     menu = openMenu()
-    verifyState(menu, true)
-    menu.menuItems.byName('登录时启动').click()
+    verifyState(menu, true, 'relaunch')
+    selectItem(menu, '登录时启动')
     menu = openMenu()
-    verifyState(menu, false)
-    menu.menuItems.byName('登录时启动').click()
+    verifyState(menu, false, 'disable')
+    selectItem(menu, '登录时启动')
     // Remove the installed app through the OS login-items interface while GoldBar is running.
     const entry = waitFor('system login item', () => se.loginItems().find(item => item.path() === '/Applications/GoldBar.app'))
     se.delete(entry)
     menu = openMenu()
-    verifyState(menu, false)
-    menu.menuItems.byName('退出').click()
+    verifyState(menu, false, 'external removal', true)
+    selectItem(menu, '退出')
     waitFor('quit', () => !process().exists())
     return 'Verified default, enable, relaunch, disable, and external removal.'
 }

@@ -28,9 +28,10 @@ plist="$app/Contents/Info.plist"
 [[ $(plutil -extract CFBundleIdentifier raw "$plist") == local.goldbar ]]
 [[ $(plutil -extract CFBundleShortVersionString raw "$plist") == "$version" ]]
 [[ $(plutil -extract CFBundleVersion raw "$plist") == "$version" ]]
-open "$app"
+open --stderr "$RUNNER_TEMP/goldbar-menu.log" "$app" --args -v
 if ! result=$(osascript -l JavaScript verify/macos-login.js 2>&1); then
     echo "::error::$result"
+    echo "::error::$(grep -F 'GoldBar login' "$RUNNER_TEMP/goldbar-menu.log" | tail -15 | tr '\n' ' ')"
     exit 1
 fi
 echo "$result"

@@ -25,6 +25,7 @@ API_AVAILABLE(macos(13.0))
 @implementation GoldBarLoginMenu
 - (void)refresh {
     SMAppServiceStatus status = SMAppService.mainAppService.status;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"-v"]) NSLog(@"GoldBar login status %ld", (long)status);
     BOOL pending = status == SMAppServiceStatusRequiresApproval;
     toggle.state = pending ? NSControlStateValueMixed :
         (status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff);
@@ -57,6 +58,8 @@ API_AVAILABLE(macos(13.0))
     NSError *error = nil;
     BOOL ok = removing ? [service unregisterAndReturnError:&error] : [service registerAndReturnError:&error];
     SMAppServiceStatus after = service.status;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"-v"])
+        NSLog(@"GoldBar login change %ld -> %ld, success=%d, error=%@", (long)before, (long)after, ok, error);
     BOOL reached = removing ? after == SMAppServiceStatusNotRegistered :
         (after == SMAppServiceStatusEnabled || after == SMAppServiceStatusRequiresApproval);
     if (!ok && !reached) {
